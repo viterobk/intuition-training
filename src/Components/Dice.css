@@ -28,6 +28,9 @@
     inset 0 -18px 40px rgba(0, 0, 0, 0.18),
     var(--shadow);
   overflow: hidden;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .dice-felt::before {

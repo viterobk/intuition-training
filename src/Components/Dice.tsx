@@ -14,7 +14,7 @@ const DIE_H = 0.22;
 const MAX_ROT = 32;
 const PACK_TRIES = 80;
 
-type DieValue = 1 | 2 | 3 | 4 | 5 | 6;
+type DieValue = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 
 type DieState = {
   id: number;
@@ -46,8 +46,14 @@ function timerSeed(startTime: Date): number {
   return mixed || 1;
 }
 
-const rollValue = (random: Rng): DieValue =>
-  ((Math.floor(random() * 6) + 1) as DieValue);
+const NORMAL_SIDES = 6;
+const SECRET_SIDES = 7;
+/** Максимальный промежуток между нажатиями, чтобы они считались одним быстрым тройным тапом. */
+const SECRET_TAP_GAP_MS = 500;
+const SECRET_TAP_COUNT = 3;
+
+const rollValue = (random: Rng, sides: number): DieValue =>
+  ((Math.floor(random() * sides) + 1) as DieValue);
 
 const clamp = (value: number, min: number, max: number) =>
   Math.min(max, Math.max(min, value));
@@ -144,13 +150,18 @@ const packPoses = (count: number, random: Rng): Pose[] => {
   return separatePoses(poses, random);
 };
 
-const createDice = (count: number, rolling: boolean, random: Rng): DieState[] => {
+const createDice = (
+  count: number,
+  rolling: boolean,
+  random: Rng,
+  sides: number = NORMAL_SIDES,
+): DieState[] => {
   const poses = rolling
     ? separatePoses(Array.from({ length: count }, () => randomPose(random)), random)
     : packPoses(count, random);
   return poses.map((pose, index) => ({
     id: index,
-    value: rollValue(random),
+    value: rollValue(random, sides),
     x: pose.x * 100,
     y: pose.y * 100,
     rot: pose.rot,
@@ -164,6 +175,7 @@ const PIP_MAP: Record<DieValue, number[]> = {
   4: [1, 3, 7, 9],
   5: [1, 3, 5, 7, 9],
   6: [1, 3, 4, 6, 7, 9],
+  7: [1, 3, 4, 5, 6, 7, 9],
 };
 
 function DieFace({ value }: { value: DieValue }) {
@@ -193,6 +205,8 @@ export default function Dice() {
   const timersRef = useRef<number[]>([]);
   const tumbleRef = useRef<number | null>(null);
   const tumbleRngRef = useRef<Rng | null>(null);
+  const sidesRef = useRef(NORMAL_SIDES);
+  const secretTapsRef = useRef<number[]>([]);
 
   useEffect(() => {
     const timers = timersRef.current;
@@ -218,12 +232,13 @@ export default function Dice() {
     }
 
     const seed = timerSeed(sessionStart);
-    const finalDice = createDice(count, false, createRng(seed));
+    const sides = sidesRef.current;
+    const finalDice = createDice(count, false, createRng(seed), sides);
     const tumbleRandom = createRng(seed ^ 0xa5a5a5a5);
     tumbleRngRef.current = tumbleRandom;
 
     setRolling(true);
-    setDice(createDice(count, true, tumbleRandom));
+    setDice(createDice(count, true, tumbleRandom, sides));
 
     tumbleRef.current = window.setInterval(() => {
       const random = tumbleRngRef.current;
@@ -245,7 +260,7 @@ export default function Dice() {
         );
         return prev.map((die, index) => ({
           ...die,
-          value: rollValue(random),
+          value: rollValue(random, sidesRef.current),
           x: poses[index].x * 100,
           y: poses[index].y * 100,
           rot: poses[index].rot,
@@ -272,6 +287,25 @@ export default function Dice() {
     }, ROLL_MS);
   };
 
+  const onFeltClick = () => {
+    const now = performance.now();
+    const taps = secretTapsRef.current;
+    const last = taps[taps.length - 1];
+    if (last == null || now - last > SECRET_TAP_GAP_MS) {
+      secretTapsRef.current = [now];
+      return;
+    }
+    taps.push(now);
+    if (taps.length >= SECRET_TAP_COUNT) {
+      secretTapsRef.current = [];
+      const alreadyOn = sidesRef.current === SECRET_SIDES;
+      sidesRef.current = SECRET_SIDES;
+      if (!alreadyOn) {
+        roll();
+      }
+    }
+  };
+
   const diceSum = dice.reduce((acc, die) => acc + die.value, 0);
 
   return (
@@ -283,7 +317,7 @@ export default function Dice() {
         </p>
 
         <div className='dice-table' aria-live='polite'>
-          <div className='dice-felt'>
+          <div className='dice-felt' onClick={onFeltClick}>
             {dice.map((die, index) => (
               <div
                 key={die.id}
@@ -323,7 +357,7 @@ export default function Dice() {
                 tumbleRngRef.current = null;
                 setRolling(false);
                 setCount(value);
-                setDice(createDice(value, false, createRng(timerSeed(sessionStart))));
+                setDice(createDice(value, false, createRng(timerSeed(sessionStart)), sidesRef.current));
               }
             }}
             aria-label='Количество кубиков'
